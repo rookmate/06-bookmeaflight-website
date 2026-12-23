@@ -14,7 +14,7 @@ Bookmeaflight is a wellness content creation brand that showcases curated experi
 
 - **Responsive Design** - Parser-discoverable, art-directed hero imagery and mobile-first layouts
 - **One Page** - The homepage shows one cover photo per category, taken from `app/galleryImages.ts`. Choosing one opens its gallery underneath, and the old category URLs redirect to it. Every gallery is rendered in the HTML and native hash links work without JavaScript
-- **Image Gallery** - Square thumbnails that open a lightbox over a blurred view of the page, with previous/next controls, arrow-key navigation and display-sized images
+- **Image Gallery** - Square thumbnails that open a lightbox over a blurred view of the page, with previous/next controls, arrow-key navigation and display-sized AVIF or JPEG XL images. Once the open photo has loaded, the next and previous ones load in the background unless data saving is enabled
 - **Smooth Navigation** - Sticky header links that open a category's gallery and mark it while it is open
 - **Image Delivery** - The hero offers JPEG XL and AVIF with an automatic-format fallback. Cloudinary crops thumbnails to match the square grid. One observer per open gallery loads photos within 160px of the viewport; native images remain available without JavaScript. Hovering or focusing a category preloads at most five thumbnails unless data saving is enabled
 - **Modern UI** - Clean, minimalist design with Tailwind CSS
@@ -44,6 +44,8 @@ app/
 │   ├── InstagramIcon.tsx
 │   ├── NavLinks.tsx
 │   ├── PlaneIcon.tsx
+│   ├── isSavingData.ts
+│   ├── prefetchGallery.ts
 │   └── useHash.ts
 ├── Header.tsx          # Navigation header
 ├── Footer.tsx          # Site footer
@@ -83,7 +85,7 @@ Use Node.js 24.22.3 or a newer Node 24 release. The `.node-version` file pins th
 - `npm run test:static` - Verify an existing production build
 - `npm run test:e2e` - Build and run browser tests in desktop Chromium and mobile WebKit
 
-Install the test browsers once with `npx playwright install chromium webkit`. To run browser tests against a build you already made, use `npx playwright test`. Playwright starts and stops a local production server on port 3186. Tests cover keyboard focus, lightbox navigation and dismissal, browser Back/Forward, image failures, bounded prefetching, responsive navigation, and galleries without JavaScript. Interaction tests mock image responses. `tests/e2e/image-loading.spec.ts` verifies deferred requests, scrolling, responsive sizing and lightbox loading without a cached preview.
+Install the test browsers once with `npx playwright install chromium webkit`. To run browser tests against a build you already made, use `npx playwright test`. Playwright starts and stops a local production server on port 3186. Tests cover keyboard focus, lightbox navigation and dismissal, browser Back/Forward, image failures, bounded prefetching, responsive navigation, and galleries without JavaScript. Interaction tests mock image responses. `tests/e2e/image-loading.spec.ts` verifies deferred requests, scrolling, responsive sizing, lightbox preloading and lightbox loading without a cached preview.
 
 `tests/e2e/image-delivery.spec.ts` uses the real CDN and requires network access. It checks image decoding and these transfer budgets in Chromium and WebKit:
 

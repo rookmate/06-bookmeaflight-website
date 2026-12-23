@@ -14,9 +14,10 @@ interface CloudinaryImageOptions extends ImageLoaderProps {
 export function cloudinaryImageUrl({
   src,
   width,
-  quality = 75,
   crop,
   format = "auto",
+  // AVIF preserves the photograph's detail at a lower setting, with fewer bytes.
+  quality = format === "avif" ? 60 : 75,
 }: CloudinaryImageOptions) {
   const cropTransform = crop ? `c_${crop.mode},w_${crop.width},h_${crop.height},g_${crop.gravity ?? "auto"}/` : ""
   return `https://res.cloudinary.com/dnwbkkjpo/image/upload/${cropTransform}c_limit,w_${width},q_${quality},f_${format}/${src}`
