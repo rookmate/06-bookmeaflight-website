@@ -33,7 +33,6 @@
   },
   "overrides": {
     "postcss": "$postcss",
-    "braces": "npm:@dieub/braces-depth-guard@3.0.3-pn.3",
-    "postcss-selector-parser": "7.1.6"
+    "braces": "npm:@dieub/braces-depth-guard@3.0.3-pn.3"
   }
 }
