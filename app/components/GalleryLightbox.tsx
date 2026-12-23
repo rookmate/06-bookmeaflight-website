@@ -29,6 +29,20 @@ function getViewport() {
   }
 }
 
+function displaySize(image: GalleryImageData, viewport: ReturnType<typeof getViewport>) {
+  const ratio = image.width / image.height
+  const width = Math.min(viewport.width, viewport.height * ratio)
+  return { width, height: width / ratio }
+}
+
+/** The source widths of a photo that last loaded and last failed. Zero means neither happened. */
+interface PhotoDownload {
+  readonly loadedWidth: number
+  readonly failedWidth: number
+}
+
+const NOT_DOWNLOADED: PhotoDownload = { loadedWidth: 0, failedWidth: 0 }
+
 export default function GalleryLightbox({
   images,
   index,
@@ -39,13 +53,40 @@ export default function GalleryLightbox({
 }: GalleryLightboxProps) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const [viewport, setViewport] = useState(getViewport)
-  // Photos that finished downloading or failed, so the network is free for their neighbours.
-  const [settled, setSettled] = useState<ReadonlySet<string>>(() => new Set())
+  const [downloads, setDownloads] = useState<ReadonlyMap<string, PhotoDownload>>(() => new Map())
   const count = images.length
   const image = images[index]
-  const preloadNeighbours = settled.has(image.src) && !isSavingData()
   // Neighbours stay mounted, so stepping to one shows the photo it already loaded.
   const nearby = new Set([image, images[(index + 1) % count], images[(index - 1 + count) % count]])
+
+  const [openSrc, setOpenSrc] = useState(image.src)
+  if (openSrc !== image.src) {
+    setOpenSrc(image.src)
+    // Forget photos that left the page. Arriving at one that failed, perhaps only as a preload, tries it again.
+    setDownloads((previous) => new Map([...nearby].flatMap((photo) => {
+      const download = previous.get(photo.src)
+      return download ? [[photo.src, photo === image ? { ...download, failedWidth: 0 } : download]] : []
+    })))
+  }
+
+  function downloadOf(photo: GalleryImageData) {
+    return downloads.get(photo.src) ?? NOT_DOWNLOADED
+  }
+
+  function recordDownload(src: string, change: Partial<PhotoDownload>) {
+    setDownloads((previous) => new Map(previous).set(src, { ...NOT_DOWNLOADED, ...previous.get(src), ...change }))
+  }
+
+  /** The width a photo needs now. A smaller window keeps the sharper photo it already has. */
+  function wantedWidth(photo: GalleryImageData) {
+    const pixels = displaySize(photo, viewport).width * viewport.pixelRatio
+    return Math.max(LIGHTBOX_WIDTHS.find((size) => size >= pixels) ?? 2400, downloadOf(photo).loadedWidth)
+  }
+
+  // Neighbours may download only while the open photo is not using the network.
+  const { loadedWidth, failedWidth } = downloadOf(image)
+  const isOpenPhotoSettled = [loadedWidth, failedWidth].includes(wantedWidth(image))
+  const mayPreload = isOpenPhotoSettled && !isSavingData()
 
   useEffect(() => {
     const dialog = dialogRef.current
@@ -119,10 +160,12 @@ export default function GalleryLightbox({
             key={photo.src}
             image={photo}
             active={photo === image}
-            preload={preloadNeighbours}
             previewSrc={photo === image ? previewSrc : undefined}
-            viewport={viewport}
-            onSettled={() => setSettled((previous) => new Set(previous).add(photo.src))}
+            size={displaySize(photo, viewport)}
+            // A hidden photo that may not download stays at the width it already has.
+            sourceWidth={photo === image || mayPreload ? wantedWidth(photo) : downloadOf(photo).loadedWidth}
+            download={downloadOf(photo)}
+            onDownload={(change) => recordDownload(photo.src, change)}
           />
         ))}
       </div>
@@ -158,41 +201,26 @@ interface LightboxPhotoProps {
   readonly image: GalleryImageData
   /** The photo on screen. The others are hidden neighbours. */
   readonly active: boolean
-  readonly preload: boolean
   readonly previewSrc?: string
-  readonly viewport: ReturnType<typeof getViewport>
-  readonly onSettled: () => void
+  readonly size: ReturnType<typeof displaySize>
+  /** Zero requests nothing. */
+  readonly sourceWidth: number
+  readonly download: PhotoDownload
+  readonly onDownload: (change: Partial<PhotoDownload>) => void
 }
 
-function LightboxPhoto({ image, active, preload, previewSrc, viewport, onSettled }: LightboxPhotoProps) {
+function LightboxPhoto({ image, active, previewSrc, size, sourceWidth, download, onDownload }: LightboxPhotoProps) {
   const [previewFailed, setPreviewFailed] = useState(false)
-  const [loadedWidth, setLoadedWidth] = useState(0)
-  const [failedWidth, setFailedWidth] = useState(0)
-  const [wasActive, setWasActive] = useState(active)
-  if (active !== wasActive) {
-    setWasActive(active)
-    // Arriving at a photo that failed earlier, perhaps only as a preload, tries it again.
-    if (active) {
-      setPreviewFailed(false)
-      setFailedWidth(0)
-    }
-  }
-
-  const ratio = image.width / image.height
-  const width = Math.min(viewport.width, viewport.height * ratio)
-  const neededWidth =
-    LIGHTBOX_WIDTHS.find((size) => size >= width * viewport.pixelRatio) ?? 2400
-  // A smaller window keeps the sharper photo it already has.
-  const sourceWidth = Math.max(neededWidth, loadedWidth)
-  const isLoaded = loadedWidth === sourceWidth
-  const hasFailed = failedWidth === sourceWidth
-  const isRequested = active || (!hasFailed && (preload || loadedWidth > 0))
+  const isLoaded = download.loadedWidth === sourceWidth
+  const hasFailed = download.failedWidth === sourceWidth
+  // A failed neighbour is removed, so opening it starts a new request.
+  const isRequested = active || (sourceWidth > 0 && !hasFailed)
 
   return (
     <div
       hidden={!active}
       className="pointer-events-auto relative max-h-full max-w-full"
-      style={{ width, height: width / ratio }}
+      style={size}
     >
       {active && !isLoaded && (
         // eslint-disable-next-line @next/next/no-img-element -- Reuse the loaded thumbnail while the display-sized Cloudinary image loads.
@@ -200,6 +228,7 @@ function LightboxPhoto({ image, active, preload, previewSrc, viewport, onSettled
           src={previewSrc ?? galleryThumbnailUrl({ src: image.src, width: 384 })}
           alt=""
           aria-hidden="true"
+          onLoad={() => setPreviewFailed(false)}
           onError={() => setPreviewFailed(true)}
           className={`absolute inset-0 h-full w-full object-contain ${previewFailed ? "invisible" : ""}`}
         />
@@ -218,14 +247,8 @@ function LightboxPhoto({ image, active, preload, previewSrc, viewport, onSettled
             // A preloaded photo appears together with its frame instead of a moment later.
             decoding="sync"
             fetchPriority={active ? "high" : "low"}
-            onLoad={() => {
-              setLoadedWidth(sourceWidth)
-              onSettled()
-            }}
-            onError={() => {
-              setFailedWidth(sourceWidth)
-              onSettled()
-            }}
+            onLoad={() => onDownload({ loadedWidth: sourceWidth })}
+            onError={() => onDownload({ failedWidth: sourceWidth })}
             className={`absolute inset-0 h-full w-full object-contain ${isLoaded ? "" : "invisible"}`}
           />
         </picture>

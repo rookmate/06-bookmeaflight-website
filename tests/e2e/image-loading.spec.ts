@@ -140,3 +140,93 @@ test.describe("standard-density desktop", () => {
     expect(await photo.evaluate((img: HTMLImageElement) => img.currentSrc)).toMatch(/\/c_limit,w_640,q_\d+,f_(?:avif|jxl)\//)
   })
 })
+
+test("data saving keeps a hidden photo at the size it already has after a resize", async ({ page }) => {
+  const [, second, third] = hospitalityImages
+  await saveData(page)
+  const requests = fullPhotoRequests(page)
+  await page.setViewportSize({ width: 844, height: 390 })
+  await page.goto("/#hospitality")
+  const dialog = page.getByRole("dialog")
+  await page.locator('#hospitality a[aria-haspopup="dialog"]').nth(1).click()
+  await expect(dialog.getByRole("img", { name: second.alt, exact: true })).toBeVisible()
+  await dialog.getByRole("button", { name: "Next image", exact: true }).click()
+  await expect(dialog.getByRole("img", { name: third.alt, exact: true })).toBeVisible()
+
+  const before = new Set(requests(third.src)).size
+  await page.setViewportSize({ width: 1440, height: 1400 })
+  await expect.poll(() => new Set(requests(third.src)).size).toBe(before + 1)
+  await expect(dialog.getByRole("img", { name: third.alt, exact: true })).toBeVisible()
+  await page.waitForTimeout(300)
+  expect(new Set(requests(second.src)).size).toBe(1)
+})
+
+test("neighbours wait while the open photo upgrades after a resize", async ({ page }) => {
+  const [, second, third] = hospitalityImages
+  const requests = fullPhotoRequests(page)
+  await page.setViewportSize({ width: 844, height: 390 })
+  await page.goto("/#hospitality")
+  const dialog = page.getByRole("dialog")
+  await page.locator('#hospitality a[aria-haspopup="dialog"]').nth(1).click()
+  await expect.poll(() => requests(third.src).length).toBe(1)
+
+  let release = () => {}
+  const held = new Promise<void>((resolve) => { release = resolve })
+  await page.route((url) => url.pathname.includes("/upload/c_limit,") && url.pathname.endsWith(second.src), async (route) => {
+    await held
+    await route.fallback()
+  })
+  await page.setViewportSize({ width: 1440, height: 1400 })
+  await expect.poll(() => new Set(requests(second.src)).size).toBe(2)
+  await page.waitForTimeout(300)
+  expect(new Set(requests(third.src)).size).toBe(1)
+
+  release()
+  await expect(dialog.getByRole("img", { name: second.alt, exact: true })).toBeVisible()
+  await expect.poll(() => new Set(requests(third.src)).size).toBe(2)
+})
+
+test("neighbours wait while a failed preload is tried again", async ({ page }) => {
+  const [, second, third, fourth] = hospitalityImages
+  const requests = fullPhotoRequests(page)
+  let release = () => {}
+  const held = new Promise<void>((resolve) => { release = resolve })
+  let attempts = 0
+  await page.route((url) => url.pathname.includes("/upload/c_limit,") && url.pathname.endsWith(third.src), async (route) => {
+    attempts += 1
+    if (attempts === 1) return route.abort()
+    await held
+    await route.fallback()
+  })
+  await page.goto("/#hospitality")
+  const dialog = page.getByRole("dialog")
+  await page.locator('#hospitality a[aria-haspopup="dialog"]').nth(1).click()
+  await expect(dialog.getByRole("img", { name: second.alt, exact: true })).toBeVisible()
+  await expect.poll(() => attempts).toBe(1)
+  await page.waitForTimeout(200)
+  await dialog.getByRole("button", { name: "Next image", exact: true }).click()
+  await expect.poll(() => attempts).toBe(2)
+  await page.waitForTimeout(300)
+  expect(requests(fourth.src)).toHaveLength(0)
+
+  release()
+  await expect(dialog.getByRole("img", { name: third.alt, exact: true })).toBeVisible()
+  await expect.poll(() => requests(fourth.src).length).toBe(1)
+})
+
+test("a photo left behind counts as not downloaded when it becomes a neighbour again", async ({ page }) => {
+  const [, second, third, fourth] = hospitalityImages
+  await saveData(page)
+  await page.goto("/#hospitality")
+  const dialog = page.getByRole("dialog")
+  await page.locator('#hospitality a[aria-haspopup="dialog"]').nth(1).click()
+  await expect(dialog.getByRole("img", { name: second.alt, exact: true })).toBeVisible()
+  for (const photo of [third, fourth]) {
+    await dialog.getByRole("button", { name: "Next image", exact: true }).click()
+    await expect(dialog.getByRole("img", { name: photo.alt, exact: true })).toBeVisible()
+  }
+  await dialog.getByRole("button", { name: "Previous image" }).click()
+  await expect(dialog.getByRole("img", { name: third.alt, exact: true })).toBeVisible()
+  // The browser may answer from memory, so check the markup: only the fourth photo is still held.
+  await expect(dialog.locator("[hidden] picture")).toHaveCount(1)
+})
