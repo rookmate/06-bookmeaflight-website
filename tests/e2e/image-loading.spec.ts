@@ -236,12 +236,17 @@ test("an earlier failure does not count for a new request at the same size", asy
   const small = { width: 844, height: 390 }
   const large = { width: 1440, height: 1400 }
   let offline = true
+  let failures = 0
   let release = () => {}
   const held = new Promise<void>((resolve) => { release = resolve })
   const isLarge = (url: string) => url.includes("/upload/c_limit,") && !url.includes("w_640,")
   await page.route((url) => isLarge(url.href) && [second.src, third.src].some((src) => url.pathname.endsWith(src)), async (route) => {
-    if (offline) return route.abort()
-    if (route.request().url().endsWith(second.src)) await held
+    const isOpenPhoto = route.request().url().endsWith(second.src)
+    if (offline) {
+      if (isOpenPhoto) failures += 1
+      return route.abort()
+    }
+    if (isOpenPhoto) await held
     await route.fallback()
   })
   await page.setViewportSize(small)
@@ -252,11 +257,17 @@ test("an earlier failure does not count for a new request at the same size", asy
   await page.locator('#hospitality a[aria-haspopup="dialog"]').nth(1).click()
   await expect(photo).toBeVisible()
   await page.setViewportSize(large)
-  await expect(error).toBeVisible()
+  await expect.poll(() => failures).toBeGreaterThan(0)
+  await page.waitForTimeout(200)
+  // The smaller photo is still a good photo, so a failed upgrade is not an error.
+  await expect(photo).toBeVisible()
+  await expect(error).toHaveCount(0)
 
   offline = false
   await page.setViewportSize(small)
-  await expect(photo).toBeVisible()
+  // Two resizes in a row can reach the page as one, so wait for this one.
+  // CSS shrinks the photo first; its inline size changes once the viewer has handled the resize.
+  await expect.poll(() => photo.evaluate((img) => parseFloat(img.closest("div")!.style.height))).toBeLessThan(small.height)
   await expect(error).toHaveCount(0)
   const requests = fullPhotoRequests(page)
   await page.setViewportSize(large)
@@ -269,4 +280,35 @@ test("an earlier failure does not count for a new request at the same size", asy
   await expect(photo).toBeVisible()
   await expect(error).toHaveCount(0)
   await expect.poll(() => requests(third.src).filter(isLarge).length).toBeGreaterThan(0)
+})
+
+test("rotating keeps the loaded photo on screen until the sharper one is ready", async ({ page }) => {
+  const last = hospitalityImages.at(-1)!
+  let requested = 0
+  let release = () => {}
+  const held = new Promise<void>((resolve) => { release = resolve })
+  await page.setViewportSize({ width: 844, height: 390 })
+  await page.goto("/#hospitality")
+  const dialog = page.getByRole("dialog")
+  const requests = fullPhotoRequests(page)
+  await page.locator('#hospitality a[aria-haspopup="dialog"]').first().click()
+  await expect.poll(() => requests(last.src).length).toBe(1)
+  await dialog.getByRole("button", { name: "Previous image" }).click()
+  const photo = dialog.getByRole("img", { name: last.alt, exact: true })
+  await expect(photo).toBeVisible()
+
+  await page.route((url) => url.pathname.endsWith(last.src) && !url.pathname.includes("w_640,"), async (route) => {
+    requested += 1
+    await held
+    await route.abort()
+  })
+  await page.setViewportSize({ width: 1440, height: 1400 })
+  await expect.poll(() => requested).toBeGreaterThan(0)
+  await expect(photo).toBeVisible()
+  expect(await photo.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
+  release()
+  await page.waitForTimeout(300)
+  await expect(photo).toBeVisible()
+  expect(await photo.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
+  await expect(dialog.getByText("image unavailable.", { exact: false })).toHaveCount(0)
 })
