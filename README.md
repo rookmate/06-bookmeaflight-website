@@ -100,7 +100,7 @@ The canonical production origin is `https://www.bookmeaflight.eu`, matching the 
 
 ### Dependency overrides
 
-`postcss` stays pinned to the declared patched version. Tailwind 3 and `postcss-nested` still request `postcss-selector-parser` 6, so the override selects the upstream 7.1.6 fix for [GHSA-rj75-hqrm-r3gf](https://github.com/postcss/postcss-selector-parser/security/advisories/GHSA-rj75-hqrm-r3gf). The production CSS build and desktop/mobile browser tests verify compatibility. Remove the override when the dependency chain requests a patched version itself.
+`postcss` stays pinned to the declared patched version.
 
 The existing `braces` override uses the pinned `@dieub/braces-depth-guard` fork. Keep its removal tied to an upstream fix and a clean audit; changing a package name alone is not evidence that a security issue is resolved.
 
