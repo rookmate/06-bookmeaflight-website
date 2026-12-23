@@ -230,3 +230,43 @@ test("a photo left behind counts as not downloaded when it becomes a neighbour a
   // The browser may answer from memory, so check the markup: only the fourth photo is still held.
   await expect(dialog.locator("[hidden] picture")).toHaveCount(1)
 })
+
+test("an earlier failure does not count for a new request at the same size", async ({ page }) => {
+  const [, second, third] = hospitalityImages
+  const small = { width: 844, height: 390 }
+  const large = { width: 1440, height: 1400 }
+  let offline = true
+  let release = () => {}
+  const held = new Promise<void>((resolve) => { release = resolve })
+  const isLarge = (url: string) => url.includes("/upload/c_limit,") && !url.includes("w_640,")
+  await page.route((url) => isLarge(url.href) && [second.src, third.src].some((src) => url.pathname.endsWith(src)), async (route) => {
+    if (offline) return route.abort()
+    if (route.request().url().endsWith(second.src)) await held
+    await route.fallback()
+  })
+  await page.setViewportSize(small)
+  await page.goto("/#hospitality")
+  const dialog = page.getByRole("dialog")
+  const photo = dialog.getByRole("img", { name: second.alt, exact: true })
+  const error = dialog.getByText("image unavailable.", { exact: false })
+  await page.locator('#hospitality a[aria-haspopup="dialog"]').nth(1).click()
+  await expect(photo).toBeVisible()
+  await page.setViewportSize(large)
+  await expect(error).toBeVisible()
+
+  offline = false
+  await page.setViewportSize(small)
+  await expect(photo).toBeVisible()
+  await expect(error).toHaveCount(0)
+  const requests = fullPhotoRequests(page)
+  await page.setViewportSize(large)
+  await expect.poll(() => requests(second.src).filter(isLarge).length).toBeGreaterThan(0)
+  await page.waitForTimeout(300)
+  expect(requests(third.src).filter(isLarge)).toHaveLength(0)
+  await expect(error).toHaveCount(0)
+
+  release()
+  await expect(photo).toBeVisible()
+  await expect(error).toHaveCount(0)
+  await expect.poll(() => requests(third.src).filter(isLarge).length).toBeGreaterThan(0)
+})
