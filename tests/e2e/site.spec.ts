@@ -226,7 +226,7 @@ test("thumbnail failures still allow opening the full-size image", async ({ page
 })
 
 test("failed full-size requests keep the preview and a direct link", async ({ page }) => {
-  await page.route(/res\.cloudinary\.com\/.*c_limit,w_(?:1200|1600|2400),/, (route) => route.abort())
+  await page.route(/image\/upload\/c_limit,.*mp-mustard-purse/, (route) => route.abort())
   await openFashion(page)
   const trigger = page.getByRole("link", { name: "View Mustard purse larger", exact: true }).first()
   await expect.poll(() => trigger.locator("img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
@@ -246,6 +246,24 @@ test("a complete image failure reports the error and navigation still works", as
   await dialog.getByRole("button", { name: "Next image", exact: true }).click()
   await expect(dialog.getByRole("img", { name: "Mustard purse", exact: true })).toBeVisible()
   await expect(dialog.getByRole("status")).toHaveText("Image 2 of 10")
+})
+
+test("a failed preload is tried again when its photo opens", async ({ page }) => {
+  const second = portfolioSections[1].images[1]
+  let attempts = 0
+  // The first photo and its neighbours are uncropped requests; covers use only the first photo.
+  await page.route((url) => url.pathname.includes("/upload/c_limit,") && url.pathname.endsWith(second.src), (route) => {
+    attempts += 1
+    return attempts === 1 ? route.abort() : route.fallback()
+  })
+  await openFashion(page)
+  await thumbnails(page).first().click()
+  await expect.poll(() => attempts).toBe(1)
+  const dialog = page.getByRole("dialog")
+  await dialog.getByRole("button", { name: "Next image", exact: true }).click()
+  await expect(dialog.getByRole("img", { name: second.alt, exact: true })).toBeVisible()
+  await expect(dialog.getByText("image unavailable.", { exact: false })).toHaveCount(0)
+  expect(attempts).toBe(2)
 })
 
 test("resizing an open lightbox keeps the image and controls within the viewport", async ({ page }) => {

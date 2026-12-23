@@ -61,10 +61,9 @@ export default function GalleryGrid({ images, active }: GalleryGridProps) {
 
       {active && selection && (
         <GalleryLightbox
-          image={images[selection.index]}
-          previewSrc={selection.previewSrc}
+          images={images}
           index={selection.index}
-          count={images.length}
+          previewSrc={selection.previewSrc}
           onPrevious={() => selectImage(selection.index - 1)}
           onNext={() => selectImage(selection.index + 1)}
           onClose={() => setSelection(null)}
